@@ -1,9 +1,7 @@
 # autonomous-performance-agent
 
-A continuously running agent that watches a PostgreSQL database for slow
-queries, reasons about the cause, and fixes it — proposes and (with
-approval) applies an index, benchmarks before/after, rolls back on
-regression, and logs every decision with its reasoning.
+A continuously running agent that monitors a PostgreSQL database for slow queries, figures out what is causing the slowdown, and suggests fixes. With approval, it can apply changes such as adding an index, benchmark the query before and after the change, roll back if performance gets worse, and record each decision along with the reasoning behind it.
+
 
 ## Setup
 
@@ -27,40 +25,20 @@ main.py             reason_about_query (heuristic, or a real Ollama HTTP
                     call if OLLAMA_HOST is set) + agent_loop wiring it together
 ```
 
-Slow-query detection uses `pg_stat_statements` rather than tailing a log
-file — Postgres already tracks per-statement timing; no log parser needed.
-Query-rewrite strategies `join_reorder` and `flatten_subquery` are
-deliberate no-ops: Postgres's own planner already does cost-based join
-reordering and subquery flattening, so a hand-rolled rewriter would be
-trying to out-guess it, not help it. The one textual rewrite that's both
-safe and useful without a real SQL parser is flagging `SELECT *`.
+Slow-query detection relies on `pg_stat_statements` instead of tailing PostgreSQL log files. Postgres already keeps track of execution time for individual statements, so there’s no need to build a separate log parser.
 
-`pg_stat_statements` normalizes every literal constant to `$1`, `$2`, ...
-— the original bind values aren't stored, so a captured slow query can't
-be re-run as-is. `main._make_runnable` reconstructs a runnable query by
-sampling a real value from the guessed WHERE column and substituting it
-via `psycopg2.mogrify` (safe from injection, not string-splicing) —
-approximate, but a real re-run rather than a skipped query.
+The `join_reorder` and `flatten_subquery` query-rewrite strategies are intentionally left as no-ops. PostgreSQL’s planner already handles cost-based join reordering and subquery flattening. Trying to implement those ourselves would mean second-guessing the database planner rather than improving it. The only textual rewrite we do is flagging `SELECT *`, since that can be identified safely without needing a full SQL parser.
+
+One limitation of `pg_stat_statements` is that it replaces literal values with placeholders such as `$1`, `$2`, and so on. The original values aren’t stored, which means a captured slow query can’t simply be executed again as-is. To work around this, `main._make_runnable` samples an actual value from the column used in the guessed `WHERE` condition and substitutes it using `psycopg2.mogrify`. This avoids unsafe string concatenation and SQL injection. The resulting query is only an approximation of the original, but it gives the agent a real query to benchmark instead of having to skip the re-run entirely.
+
 
 ## Measured result
 
-`apply_index` on the seeded `orders.customer_id` (200k rows, no index):
-point lookup went **11.7ms → 1.0ms, an 11.7x measured speedup** — see
-`eval_agent.py`'s "measurably speeds up the target query" case, run
-against the live container, not simulated.
+On the seeded `orders.customer_id` column, which has 200k rows and no index, `apply_index` reduced the point-lookup time from **11.7 ms to 1.0 ms**, giving a **measured 11.7× speedup**. The result comes from the “measurably speeds up the target query” test case in `eval_agent.py`, which was run against the live container rather than a simulation.
 
 ## Known limitations
 
-- `guess_target` is a regex over `FROM`/`WHERE`, not a real SQL parser —
-  single-table, single-condition queries only; multi-join queries aren't
-  targeted for indexing.
-- The default reasoner is a rule-based heuristic (add an index when a
-  WHERE column has no index and `seq_scan > 0`). The Ollama path is real
-  (a plain HTTP call, no `ollama` pip package) but untested here — no
-  local model is installed on this machine.
-- `_make_runnable`'s sampled value is representative, not the query's
-  actual original parameter — fine for benchmarking, not for correctness
-  auditing.
-- No `auto_explain`/log-based capture, so queries with zero literal
-  constants and no WHERE clause the regex can parse are detected (via
-  `pg_stat_statements`) but not targeted for indexing.
+* `guess_target` uses a regex over `FROM` and `WHERE` clauses rather than a full SQL parser. It currently handles single-table queries with a single condition, so it does not target multi-join queries for indexing.
+* The default reasoner is a rule-based heuristic: if a `WHERE` column has no index and `seq_scan > 0`, it recommends adding one. The Ollama path is also implemented as a real HTTP call and does not require the `ollama` Python package, but it has not been tested here because there is no local model installed on the machine.
+* The value generated by `_make_runnable` is sampled from the relevant column, so it represents a typical value rather than the original query parameter. That is sufficient for performance benchmarking, but it should not be treated as a correctness check.
+* There is no `auto_explain` or log-based query capture. As a result, queries can still be detected through `pg_stat_statements`, but queries with no literal constants or no `WHERE` clause that the regex can parse cannot be targeted for indexing.
