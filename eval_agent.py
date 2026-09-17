@@ -17,7 +17,17 @@ def case(name):
 
 def _reset(conn):
     tools.drop_index(tools.propose_index("orders", ["customer_id"]), conn=conn)
+    # ANALYZE before the pg_stat_statements reset, never after: seed.sql runs
+    # it, but the postgres image runs init scripts against a temporary server
+    # that is then shut down and replaced, and table statistics collected there
+    # do not survive that restart -- a freshly created container reports
+    # n_live_tup = 0 for a table holding 200k rows. Ordering matters because
+    # ANALYZE is itself a statement: run it after the reset and the agent finds
+    # "ANALYZE orders" in the slow-query log, tries to benchmark it, and
+    # benchmark() raises because an ANALYZE returns no rows to fetch.
     with conn.cursor() as cur:
+        cur.execute("ANALYZE customers")
+        cur.execute("ANALYZE orders")
         cur.execute("SELECT pg_stat_statements_reset()")
     conn.commit()
 

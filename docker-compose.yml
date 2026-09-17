@@ -10,3 +10,15 @@ services:
       - "5433:5432"
     volumes:
       - ./seed.sql:/docker-entrypoint-initdb.d/seed.sql
+    # `docker compose up -d` returns as soon as the container starts, but the
+    # seed inserts 200k rows and the entrypoint runs it against a temporary
+    # server before the real one is up. Running the suite in that window gets
+    # "server terminated abnormally" or an empty table. The healthcheck counts
+    # the seeded rows, so `up -d --wait` blocks until the data is actually
+    # there -- pg_isready is not enough, it answers during the init phase too.
+    healthcheck:
+      test: ["CMD-SHELL", "psql -U agent -d perfdemo -tAc 'SELECT count(*) = 200000 FROM orders' | grep -q t"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 5s

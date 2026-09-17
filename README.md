@@ -6,7 +6,9 @@ A continuously running agent that monitors a PostgreSQL database for slow querie
 ## Setup
 
 ```
-docker compose up -d          # seeds a Postgres with 200k orders / 5k customers,
+docker compose up -d --wait   # seeds a Postgres with 200k orders / 5k customers,
+                               # --wait blocks until the 200k rows are in; without
+                               # it the suite races the seed and fails on an empty table
                                # customer_id deliberately unindexed
 pip install -r requirements.txt
 python test_agent.py          # end-to-end smoke test against the live container

@@ -11,7 +11,17 @@ TABLE, COLUMN = "orders", "customer_id"
 
 def _reset(conn):
     tools.drop_index(tools.propose_index(TABLE, [COLUMN]), conn=conn)
+    # ANALYZE before the pg_stat_statements reset, never after: seed.sql runs
+    # it, but the postgres image runs init scripts against a temporary server
+    # that is then shut down and replaced, and table statistics collected there
+    # do not survive that restart -- a freshly created container reports
+    # n_live_tup = 0 for a table holding 200k rows. Ordering matters because
+    # ANALYZE is itself a statement: run it after the reset and the agent finds
+    # "ANALYZE orders" in the slow-query log, tries to benchmark it, and
+    # benchmark() raises because an ANALYZE returns no rows to fetch.
     with conn.cursor() as cur:
+        cur.execute("ANALYZE customers")
+        cur.execute("ANALYZE orders")
         cur.execute("SELECT pg_stat_statements_reset()")
     conn.commit()
 
@@ -24,6 +34,17 @@ def test_agent():
     # register a real slow query in pg_stat_statements (customer_id is unindexed)
     for _ in range(5):
         tools.benchmark(f"SELECT * FROM {TABLE} WHERE {COLUMN} = 42", runs=1, conn=conn)
+
+    # A backend accumulates its pg_stat_user_tables counters locally and flushes
+    # them on a timer, so seq_scan can still read 0 the instant after the five
+    # queries above ran. main.py's reasoner needs seq_scan > 0 to recommend an
+    # index, so without this the agent declines, no index is created, and the
+    # assertion below fails for timing reasons with nothing wrong in the agent.
+    # pg_stat_force_next_flush (PG15+) flushes this backend's pending stats now,
+    # which is exact where a sleep would only be probable.
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_stat_force_next_flush()")
+    conn.commit()
 
     slow = tools.tail_slow_query_log(0.5, conn=conn)
     assert any(COLUMN in r["query"] for r in slow), slow
