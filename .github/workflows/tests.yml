@@ -20,5 +20,6 @@ jobs:
       - run: pip install -r requirements.txt
       # --wait blocks on the healthcheck, which counts the seeded rows.
       - run: docker compose up -d --wait
+      - run: python test_guards.py
       - run: python test_agent.py
       - run: python eval_agent.py

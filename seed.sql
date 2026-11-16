@@ -33,3 +33,11 @@ ANALYZE orders;
 -- discard stats from the seed load itself so the agent only ever sees
 -- queries the *test/eval suite* runs
 SELECT pg_stat_statements_reset();
+
+-- Statements captured from pg_stat_statements are re-run to benchmark them, but
+-- only as this SELECT-only role (see tools.read_only_cursor). The agent itself
+-- needs CREATE INDEX, so it is a member of the role rather than the role.
+CREATE ROLE perf_reader NOLOGIN;
+GRANT USAGE ON SCHEMA public TO perf_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO perf_reader;
+GRANT perf_reader TO agent;
