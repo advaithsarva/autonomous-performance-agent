@@ -11,6 +11,8 @@ docker compose up -d --wait   # seeds a Postgres with 200k orders / 5k customers
                                # it the suite races the seed and fails on an empty table
                                # customer_id deliberately unindexed
 pip install -r requirements.txt
+pip install -r requirements-dev.txt   # adds pytest
+python -m pytest -q            # whole suite: 8 tests (the database one is skipped if Postgres is down)
 python test_agent.py          # end-to-end smoke test against the live container
 python eval_agent.py          # 8-case functional eval
 python main.py                # run the agent loop continuously

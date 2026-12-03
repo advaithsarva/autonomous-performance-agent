@@ -1,6 +1,12 @@
 import json
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+
+def _utcnow():
+    # naive UTC, same stored format as the old _utcnow() (which is deprecated)
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS decisions (
@@ -29,7 +35,7 @@ def log_decision(conn, query, reasoning, action, before, after, approved, rolled
         "INSERT INTO decisions (ts, query, reasoning, action, benchmark_before, "
         "benchmark_after, approved, rolled_back) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            datetime.utcnow().isoformat(),
+            _utcnow().isoformat(),
             query,
             reasoning,
             action,
@@ -43,7 +49,7 @@ def log_decision(conn, query, reasoning, action, before, after, approved, rolled
 
 
 def weekly_report(conn) -> str:
-    since = (datetime.utcnow() - timedelta(days=7)).isoformat()
+    since = (_utcnow() - timedelta(days=7)).isoformat()
     rows = conn.execute(
         "SELECT query, action, reasoning, benchmark_before, benchmark_after, "
         "approved, rolled_back FROM decisions WHERE ts >= ? ORDER BY ts",

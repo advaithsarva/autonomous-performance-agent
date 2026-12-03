@@ -73,5 +73,9 @@ def main_():
     print("guard assertions passed")
 
 
+def test_guards_offline():
+    main_()  # lets pytest collect this script-style suite
+
+
 if __name__ == "__main__":
     main_()
